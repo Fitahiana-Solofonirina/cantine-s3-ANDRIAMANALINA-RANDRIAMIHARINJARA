@@ -5,6 +5,7 @@ declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 
 use App\Database;
+use App\Annulation;
 use App\Dates;
 use App\Disponibilite;
 use App\Prix;
@@ -95,6 +96,45 @@ Flight::route('POST /reserver', function () {
 
     $montantTexte = number_format($montant, 0, '', ' ');
     afficher($pdo, "Réservation n°$id enregistrée pour $client : montant $montantTexte Ar.", 'succes', [], $dateJour);
+});
+
+// T6 : annulation avec remboursement (R8).
+Flight::route('POST /annuler/@id', function (string $id) {
+    $pdo = Database::connexion();
+    $dateJour = trim((string) (Flight::request()->data->getData()['date_jour'] ?? ''));
+
+    if (Dates::valide($dateJour) === null) {
+        afficher($pdo, 'R8 : la date du jour doit être au format AAAA-MM-JJ et exister.', 'erreur', [], $dateJour);
+        return;
+    }
+
+    $stmt = $pdo->prepare('SELECT * FROM reservations WHERE id = :id');
+    $stmt->execute([':id' => $id]);
+    $r = $stmt->fetch();
+
+    if ($r === false) {
+        afficher($pdo, "R8 : la réservation n°$id n'existe pas.", 'erreur', [], $dateJour);
+        return;
+    }
+    if ($r['statut'] === 'annulee') {
+        afficher($pdo, "R8 : la réservation n°$id est déjà annulée.", 'erreur', [], $dateJour);
+        return;
+    }
+
+    $pourcentage = Annulation::pourcentage(Dates::ecart($dateJour, $r['date_debut']));
+    if ($pourcentage === null) {
+        afficher($pdo, "R8 : la réservation n°$id a déjà commencé, annulation impossible.", 'erreur', [], $dateJour);
+        return;
+    }
+
+    $remboursement = intdiv((int) $r['montant'] * $pourcentage, 100);
+    $stmt = $pdo->prepare(
+        "UPDATE reservations SET statut = 'annulee', date_annulation = :date, remboursement = :remb WHERE id = :id"
+    );
+    $stmt->execute([':date' => $dateJour, ':remb' => $remboursement, ':id' => $r['id']]);
+
+    $texte = number_format($remboursement, 0, '', ' ');
+    afficher($pdo, "Réservation n°$id annulée : remboursement de $texte Ar ($pourcentage %).", 'succes', [], $dateJour);
 });
 
 // Vos routes sont à ajouter ici, avant Flight::start() (voir ENONCE.md).
