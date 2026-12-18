@@ -2,10 +2,10 @@
 
 ## Le binôme
 
-| | Nom et prénom | Numéro d'étudiant | Identifiant GitHub ou GitLab |
-|---|---|---|---|
-| Étudiant A | | ETU | |
-| Étudiant B | | ETU | |
+|            | Nom et prénom                         | Numéro d'étudiant | Identifiant GitHub ou GitLab |
+| ---------- | ------------------------------------- | ----------------- | ---------------------------- |
+| Étudiant A | ANDRIAMANALINA Solofonirina Fitahiana | 5022              | Fitahiana-Solofonirina       |
+| Étudiant B | RANDRIAMIHARINJARA sanda              | 4730              | wero949                      |
 
 Adresse du dépôt public : 
 
