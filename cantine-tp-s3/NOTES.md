@@ -80,7 +80,11 @@ Cherchez une méthode avec `intdiv` ou avec `%` (le reste de la division), puis 
 
 ## Nos décisions
 
-(Écrivez ici les choix du binôme : où se trouve chaque règle, pourquoi, les difficultés.)
+- Les règles sont dans `src/`, un fichier par tâche pour limiter les conflits Git : `Dates.php` (outils de dates), `Validation.php` (R1, R2), `Disponibilite.php` (R3, R4), `Prix.php` (R5, R6, R7), `Annulation.php` (R8). Les routes sont dans `public/index.php`.
+- Chaque contrôle renvoie `null` si tout va bien, sinon le message d'erreur qui commence par le numéro de la règle. La route appelle les contrôles dans l'ordre R1, R2, R3, R4 et s'arrête au premier refus.
+- Le contrôle R4 et l'insertion se font dans la même transaction (`BEGIN IMMEDIATE`) : deux demandes simultanées ne peuvent pas dépasser 120 couverts.
+- Une date du jour invalide est refusée avec un message R2 (réservation) ou R8 (annulation).
+- L'argent est en entiers : `intdiv` pour les 10 %, et l'arrondi à la centaine supérieure se fait par `intdiv($montant + 99, 100) * 100`.
 
 ---
 
@@ -88,9 +92,9 @@ Cherchez une méthode avec `intdiv` ou avec `%` (le reste de la division), puis 
 
 ### Niveau 1
 
-1. 
-2. 
-3. 
+1. Les contrôles du navigateur (champ « nombre », champ « date ») ne servent qu'au confort de l'utilisateur. Rien ne garantit qu'ils s'appliquent : on peut envoyer une requête sans passer par le formulaire (curl, un autre programme), désactiver ou modifier la page, ou utiliser un vieux navigateur. Le serveur doit donc tout revérifier lui-même, sinon des données fausses entreraient dans la base.
+2. La règle est appliquée dans la requête SQL de `Disponibilite::couvertsReserves` : la condition `statut = 'confirmee'` écarte les réservations annulées de la somme des couverts. Si on l'oubliait, Mme Hanta verrait des demandes refusées avec « plus assez de places » alors que la cuisine est libre : par exemple le cas N1-22, où l'annulation de la réservation n°4 libère 50 couverts le 2026-03-10, serait refusé à tort.
+3. Avec un ordre fixe, le message d'erreur est toujours le même pour une même saisie, et le premier refus s'affiche seul. Les contrôles les plus simples passent avant ceux qui en dépendent : R3 et R4 calculent avec des dates, ce qui n'a de sens que si R2 les a validées. Exemple : un client qui demande « abc » couverts, du 2026-04-12 au 2026-04-11, viole R1 et R2. C'est R1 qui s'affiche, car il est contrôlé en premier.
 
 ### Niveau 2
 
