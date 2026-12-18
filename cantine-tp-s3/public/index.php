@@ -5,75 +5,12 @@ declare(strict_types=1);
 require __DIR__ . '/../vendor/autoload.php';
 
 use App\Database;
+use App\Dates;
+use App\Disponibilite;
+use App\Validation;
 
 Flight::set('flight.views.path', __DIR__ . '/../views');
 
-Flight::route('POST /reserver', function () {
-    $pdo = Database::connexion();
-    $donnees = Flight::request()->data;
-
-    $client    = trim((string) ($donnees['client'] ?? ''));
-    $menu      = (string) ($donnees['menu'] ?? '');
-    $couverts  = trim((string) ($donnees['couverts'] ?? ''));
-    $dateDebut = trim((string) ($donnees['date_debut'] ?? ''));
-    $dateFin   = trim((string) ($donnees['date_fin'] ?? ''));
-    $dateJour  = trim((string) ($donnees['date_jour'] ?? ''));
-
-    $saisie = [
-        'client' => $client,
-        'menu' => $menu,
-        'couverts' => $couverts,
-        'date_debut' => $dateDebut,
-        'date_fin' => $dateFin,
-    ];
-
-    // Fonction hampisehoana indray ny pejy
-    $afficher = function (string $message, string $type, array $saisie) use ($pdo, $dateJour) {
-        Flight::render('accueil', [
-            'reservations' => $pdo->query('SELECT * FROM reservations ORDER BY date_debut, id')->fetchAll(),
-            'menus' => $pdo->query('SELECT code, libelle, prix FROM menus ORDER BY prix')->fetchAll(),
-            'message' => $message,
-            'type' => $type,
-            'saisie' => $saisie,
-            'dateJour' => $dateJour,
-        ]);
-    };
-
-    // ---- R1 : saisies correctes  ----
-
-        // ---- R1 : saisies correctes ----
-    $longueurNom = mb_strlen($client);
-    if ($longueurNom < 1 || $longueurNom > 40) {
-        $afficher('R1 : le nom du client doit avoir de 1 à 40 caractères.', 'erreur', $saisie);
-        return;
-    }
-
-    if (!preg_match('/^[0-9]+$/', $couverts) || (int) $couverts < 1 || (int) $couverts > 50) {
-        $afficher('R1 : les couverts par jour doivent être un entier de 1 à 50.', 'erreur', $saisie);
-        return;
-    }
-
-    $stmt = $pdo->prepare('SELECT COUNT(*) FROM menus WHERE code = ?');
-    $stmt->execute([$menu]);
-    if ((int) $stmt->fetchColumn() === 0) {
-        $afficher('R1 : ce menu n\'existe pas.', 'erreur', $saisie);
-        return;
-    }
-
-    // ---- R2 : ho soratana eto ----
-    // ---- R3 : ho soratana eto ----
-    // ---- R4 : ho soratana eto ----
-
-    // Marina daholo: tehirizina (montant = 0 amin'izao fotoana izao)
-    $insert = $pdo->prepare(
-        "INSERT INTO reservations
-         (client, menu, couverts, date_debut, date_fin, montant, statut, date_reservation)
-         VALUES (?, ?, ?, ?, ?, 0, 'confirmee', ?)"
-    );
-    $insert->execute([$client, $menu, (int) $couverts, $dateDebut, $dateFin, $dateJour]);
-
-    $afficher('Réservation enregistrée.', 'succes', []);
-});
 // Page d'accueil : formulaire de réservation et liste des réservations.
 Flight::route('GET /', function () {
     $pdo = Database::connexion();
@@ -86,6 +23,72 @@ Flight::route('GET /', function () {
         'saisie' => [],           // valeurs à remettre dans le formulaire
         'dateJour' => '2026-03-02',
     ]);
+});
+
+/**
+ * Réaffiche la page avec un message (mêmes variables que la route GET /).
+ */
+function afficher(PDO $pdo, string $message, string $type, array $saisie, string $dateJour): void
+{
+    Flight::render('accueil', [
+        'reservations' => $pdo->query('SELECT * FROM reservations ORDER BY date_debut, id')->fetchAll(),
+        'menus' => $pdo->query('SELECT code, libelle, prix FROM menus ORDER BY prix')->fetchAll(),
+        'message' => $message,
+        'type' => $type,
+        'saisie' => $saisie,
+        'dateJour' => $dateJour,
+    ]);
+}
+
+// T1 : réservation. T2 : contrôles R1 et R2. T3 : contrôles R3 et R4.
+// Le montant vaut 0 pour l'instant (le prix arrive au niveau 2).
+Flight::route('POST /reserver', function () {
+    $pdo = Database::connexion();
+    $d = Flight::request()->data->getData();
+
+    $client = trim((string) ($d['client'] ?? ''));
+    $menu = (string) ($d['menu'] ?? '');
+    $couverts = trim((string) ($d['couverts'] ?? ''));
+    $debut = trim((string) ($d['date_debut'] ?? ''));
+    $fin = trim((string) ($d['date_fin'] ?? ''));
+    $dateJour = trim((string) ($d['date_jour'] ?? ''));
+    $saisie = ['client' => $client, 'menu' => $menu, 'couverts' => $couverts, 'date_debut' => $debut, 'date_fin' => $fin];
+
+    $erreur = Validation::r1($pdo, $client, $couverts, $menu) ?? Validation::r2($debut, $fin);
+    if ($erreur === null && Dates::valide($dateJour) === null) {
+        $erreur = 'R2 : la date du jour doit être au format AAAA-MM-JJ et exister.';
+    }
+    if ($erreur === null) {
+        $erreur = Disponibilite::r3($dateJour, $debut);
+    }
+
+    // Contrôle R4 et enregistrement dans la même transaction : pas de place prise entre les deux.
+    $pdo->exec('BEGIN IMMEDIATE');
+    try {
+        $erreur ??= Disponibilite::r4($pdo, $debut, $fin, (int) $couverts);
+
+        if ($erreur !== null) {
+            $pdo->exec('ROLLBACK');
+            afficher($pdo, $erreur, 'erreur', $saisie, $dateJour);
+            return;
+        }
+
+        $stmt = $pdo->prepare(
+            "INSERT INTO reservations (client, menu, couverts, date_debut, date_fin, montant, statut, date_reservation)
+             VALUES (:client, :menu, :couverts, :debut, :fin, 0, 'confirmee', :date_jour)"
+        );
+        $stmt->execute([
+            ':client' => $client, ':menu' => $menu, ':couverts' => (int) $couverts,
+            ':debut' => $debut, ':fin' => $fin, ':date_jour' => $dateJour,
+        ]);
+        $id = $pdo->lastInsertId();
+        $pdo->exec('COMMIT');
+    } catch (Throwable $e) {
+        $pdo->exec('ROLLBACK');
+        throw $e;
+    }
+
+    afficher($pdo, "Réservation n°$id enregistrée pour $client.", 'succes', [], $dateJour);
 });
 
 // Vos routes sont à ajouter ici, avant Flight::start() (voir ENONCE.md).
